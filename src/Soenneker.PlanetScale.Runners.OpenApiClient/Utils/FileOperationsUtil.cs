@@ -75,10 +75,7 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
         if (filePath == null)
             throw new InvalidOperationException("PlanetScale OpenAPI document download failed.");
 
-        string rawDocument = await _fileUtil.Read(filePath, cancellationToken: cancellationToken);
-        string trimmedDocument = rawDocument.TrimStart();
-
-        if (!trimmedDocument.StartsWith('{') && !trimmedDocument.StartsWith('['))
+        if (!await StartsWithJsonContainer(filePath, cancellationToken))
         {
             string convertedFilePath = Path.Combine(gitDirectory, "openapi.converted.json");
             await _fileUtil.DeleteIfExists(convertedFilePath, cancellationToken: cancellationToken);
@@ -142,9 +139,8 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
             {
                 try
                 {
-                    List<string> dirFiles = await _directoryUtil.GetFilesByExtension(dir, "", false, cancellationToken);
-                    List<string> subDirs = await _directoryUtil.GetAllDirectories(dir, cancellationToken);
-                    if (dirFiles.Count == 0 && subDirs.Count == 0)
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!System.IO.Directory.EnumerateFileSystemEntries(dir).Any())
                     {
                         await _directoryUtil.Delete(dir, cancellationToken);
                         if (_logger.IsEnabled(LogLevel.Information))
@@ -161,6 +157,21 @@ public sealed class FileOperationsUtil : IFileOperationsUtil
         {
             _logger.LogError(ex, "An error occurred while cleaning the directory: {DirectoryPath}", directoryPath);
         }
+    }
+
+    private async ValueTask<bool> StartsWithJsonContainer(string path, CancellationToken cancellationToken)
+    {
+        using var reader = new StreamReader(_fileUtil.OpenRead(path, log: false));
+        var buffer = new char[128];
+        int count;
+        while ((count = await reader.ReadAsync(buffer.AsMemory(), cancellationToken)) != 0)
+        {
+            ReadOnlySpan<char> text = buffer.AsSpan(0, count).TrimStart();
+            if (!text.IsEmpty)
+                return text[0] is '{' or '[';
+        }
+
+        return false;
     }
 
     private async ValueTask BuildAndPush(string gitDirectory, bool push, CancellationToken cancellationToken)
